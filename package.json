@@ -1,0 +1,37 @@
+{
+  "name": "invitris-patent-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "start": "node --disable-warning=ExperimentalWarning src/server/main.ts",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test tests/*.test.ts",
+    "test:e2e": "playwright test",
+    "deploy": "sh scripts/deploy.sh",
+    "local": "npm ci && npm run build && npm start"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.0",
+    "@fontsource-variable/fraunces": "^6.0.1",
+    "@fontsource/space-mono": "^6.0.1",
+    "domutils": "^4.1.2",
+    "htmlparser2": "^12.0.0",
+    "lucide-react": "^1.96.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
