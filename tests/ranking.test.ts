@@ -95,3 +95,26 @@ test('watch only assignees, including joint applicants, irrespective of topic', 
   assert.deepEqual(rank('A', '', 'Invitris GmbH, ModernaTX, Inc.').watches, ['invitris', 'moderna'])
   assert.deepEqual(rank('A', '', 'Invitrison, Modernax').watches, [])
 })
+
+test('phage uses outside human medicine and utility models stay in the topic but rank below therapeutic filings', () => {
+  const therapy = classify({ title: 'Bacteriophage cocktail for treating Pseudomonas infections', abstract: 'For patients with chronic wounds.', assignee: '', publicationNumber: 'WO2026000001A1' })
+  const poultry = classify({ title: 'Salmonella pullorum phage preparation for chickens', abstract: 'A phage for poultry farms.', assignee: '', publicationNumber: 'CN122000001A' })
+  const device = classify({ title: 'Livestock farm air purification device utilizing bacteriophages', abstract: '', assignee: '', publicationNumber: 'CN224640769U' })
+  assert.equal(poultry.topics[0], 'phage')
+  assert.ok(therapy.score >= 90, String(therapy.score))
+  assert.ok(poultry.score >= 85 && poultry.score < therapy.score, String(poultry.score))
+  assert.ok(device.score < poultry.score)
+  assert.match(poultry.why, /outside human medicine/)
+  // Plant-based cell-free systems are not penalised: the rule applies to phage uses only.
+  const plant = classify({ title: 'Plant cell-free protein synthesis system', abstract: '', assignee: '', publicationNumber: 'EP4000001A1' })
+  assert.ok(plant.score >= 90)
+})
+
+test('Invitris filings on phage-like particles count as phage-derived delivery and are labelled as own filings', () => {
+  const own = classify({ title: 'Multispecific particles', assignee: 'Invitris GmbH', publicationNumber: 'EP4621049A1',
+    abstract: 'The present invention relates to a synthetic phage-like particle having specificity for at least two different target cells, compositions comprising such phage-like particles, methods for providing as well as their use in medicine, chemistry, biotechnology, agriculture and/or food industry.' })
+  assert.equal(own.topics[0], 'tailocin')
+  assert.ok(own.score >= 85, String(own.score))
+  assert.match(own.why, /^Invitris filing\. /)
+  assert.doesNotMatch(own.why, /outside human medicine/)
+})

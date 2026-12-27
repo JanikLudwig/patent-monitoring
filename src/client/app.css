@@ -130,6 +130,7 @@ kbd { font:12px var(--mono); display:grid; border:1px solid var(--edge); border-
 .row h2 button:hover { color:#ffb19b }
 .abstract { color:#b6b2ab; line-height:1.55; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; max-width:1020px }
 .expanded .abstract { display:block }
+.abstract.missing { font-style:italic; color:#8f8a83 }
 .why { align-items:baseline; margin-top:14px; font-size:14px; color:#dad5cc; gap:8px }
 .why strong,.why svg { color:var(--coral); white-space:nowrap; font-weight:550 }
 .why svg { align-self:flex-start; margin-top:3px }
@@ -241,3 +242,13 @@ dialog textarea { width:100%; height:270px; padding:12px; border-radius:6px; fon
   .meta a { font-size:10px }
 }
 @media(prefers-reduced-motion:reduce) { * { animation:none!important; transition:none!important } }
+.tracked { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--faint) }
+.tracked .label { color:var(--muted); font-weight:500; margin-right:2px }
+.chip { display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 4px 0 11px; border:1px solid var(--edge); border-radius:14px; color:var(--cream); background:#1b1916 }
+.chip button { display:grid; place-items:center; width:22px; height:22px; border-radius:11px; color:var(--faint) }
+.chip button:hover { color:var(--cream); background:#ffffff12 }
+.trackTerm,.trackedNote { display:inline-flex; align-items:center; gap:5px; margin-left:14px; font-size:13px; vertical-align:1px }
+.trackTerm { color:var(--coral); white-space:nowrap }
+.trackTerm:hover { text-decoration:underline; text-underline-offset:3px }
+.trackTerm:disabled { opacity:.5; text-decoration:none }
+.trackedNote { color:var(--faint) }

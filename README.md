@@ -1,55 +1,88 @@
 # Invitris patent monitor
 
-v1 runs on Google Patents. For production, move to a credentialed source such as [EPO OPS](https://www.epo.org/en/searching-for-patents/data/web-services/ops).
+Data comes from [EPO Open Patent Services](https://developers.epo.org/apis/ops-v32) (OPS), the European Patent Office's official API. The app needs a free OPS key and secret. Google Patents is used only for "open the full document" links. Nothing is scraped.
 
-[Register with the EPO developer portal](https://developers.epo.org/user/register). After approval, sign in, open **My Apps**, select **Add a new App** and name the application for OPS. Copy the consumer key and secret into server environment variables `EPO_OPS_KEY` and `EPO_OPS_SECRET`. The EPO currently offers 4 GB/week at no charge. The credentials are reserved for a future adapter. Setting them alone does not enable OPS.
+## Get EPO OPS credentials
+
+1. [Register with the EPO developer portal](https://developers.epo.org/user/register) and sign in.
+2. Open **My Apps** and choose **Add a new App**. Name it and select the OPS API.
+3. Copy the **Consumer Key** and **Consumer Secret**. Set them as `EPO_OPS_KEY` and `EPO_OPS_SECRET` in the server environment. Never put them in the repository.
+
+The free tier allows about 4 GB of data a week. Normal use of this app needs a few MB a week (see [Quota](#quota)).
 
 ## Run locally
 
-Use Node.js 24 or newer with npm. From the repository root run `npm run local`. It installs locked dependencies, builds the browser bundle and starts the server at http://127.0.0.1:3000. No API key is required. After installing, `npm run dev` starts Vite with the same API. To serve an existing build run `npm start`.
+Requires Node.js 24 or newer.
 
-## Deploy
+```sh
+npm ci && npm run build
+node --env-file=/path/to/ops.env src/server/main.ts   # file holds EPO_OPS_KEY=… and EPO_OPS_SECRET=…
+```
 
-Use one always-on Fly.io machine in Frankfurt with a persistent 1 GB volume. It keeps both SQLite and upstream scheduling in one place. Hosting and volume charges can apply. No GitHub push is needed.
+The app runs at http://127.0.0.1:3000. `npm start` works as well if the two variables are exported in your shell. Without credentials, the app serves the bundled data, and Refresh and the status line say that no EPO credentials are configured. `npm run dev` starts Vite with the same API.
 
-1. Install [flyctl](https://fly.io/docs/flyctl/install/) and run `fly auth login`, or supply a suitable `FLY_API_TOKEN` through the deployment environment. Choose an organisation with billing and a globally unique app name.
-2. With the owner's approval, run `FLY_APP_NAME=your-unique-name FLY_ORG=your-org npm run deploy`. This creates the app on first use and runs [Fly's remote Docker build](https://fly.io/docs/flyctl/deploy/). The [volume mount](https://docs.fly.io/reference/configuration/#the-mounts-section) is declared in fly.toml. Reuse those names to update the same deployment.
-3. Open `https://your-unique-name.fly.dev` in a private window. Verify /api/health, real searches, refresh and clipboard over HTTPS before sharing. A successful health check only confirms that the web server responds.
+## Deploy on Render
 
-Do not scale to multiple replicas without shared cache and rate-limit coordination. One machine can have brief downtime on deploy or restart. The site has no login. Anyone with the URL can use it and consume the shared search budget. Never enter confidential search terms.
+The repository includes a Dockerfile. In Render, create a **Web Service** from this repository with these settings:
+
+- **Language:** Docker
+- **Health check path:** `/api/health`
+- **Environment:** `EPO_OPS_KEY` and `EPO_OPS_SECRET`. Nothing else is required, and Render sets `PORT` itself.
+
+Each push to the deployed branch redeploys. On the free instance type the service sleeps after 15 minutes without traffic, and its disk is not kept. When it wakes, it starts from the bundled data (`data/seed.json`) and checks EPO for anything published since. That check takes about three requests and under 1 MB. The first visit after a sleep takes 30 to 60 seconds. A paid instance stays awake.
+
+`fly.toml` and `npm run deploy` remain for a Fly.io deployment with a persistent volume. Set the same two secrets with `fly secrets set`.
+
+## How data stays current
+
+- **Background checks.** The server checks EPO about 3 seconds after starting and then every 6 hours. Refresh starts the same check, and the page shows its progress.
+- **Only new data.** Each check runs three grouped searches: core topics, adjacent topics and watched assignees. It asks only for publications since the previous check, with a 21-day overlap because EPO indexes some documents late. Searches return publication numbers, which are cheap. Full records are fetched only for patent families the app has not seen before. Irrelevant documents are remembered, so they are never fetched twice.
+- **Repeat clicks.** A Refresh within 5 minutes of a completed check reuses that check. Identical searches within 30 minutes reuse the stored result. Concurrent identical requests share one job.
+- **Pacing.** Every request reads EPO's `X-Throttling-Control` header. The app stays 10% below the advertised per-minute allowance, and below that when the signal turns yellow or red. A black signal pauses requests for a minute.
+- **Failures.** HTTP 403, 429 and 5xx responses open a circuit breaker with exponential backoff and honour `Retry-After`. A rejected hourly quota pauses for an hour, and a rejected weekly quota for a day. The pause is stored in SQLite and survives restarts.
+- **No data loss.** Writes only add or complete records and never delete or blank them. A check that fails part-way keeps what it found, is not reported as complete, and the page says what happened.
+- **Tracked terms.** After a search, **Track in feed** adds the term to every future check. The app first asks EPO how many publications matched in the past year (one request). If that is over 1,500, it refuses the term as too broad; otherwise it fetches the past year's matches into the feed. Up to 12 terms can be tracked, and each one is a chip that removes it again. Terms are stored on the server, with a copy in the browser so they come back after a free-tier restart.
+- **Search.** Matching stored records appear immediately. The live EPO search adds results from the past year, the full last 60 days for broad terms, and older matches for narrow ones. Each search fetches at most 40 new families. If EPO is unavailable, the page says so and shows the saved matches.
+
+## Quota
+
+The app reads `X-RegisteredQuotaPerWeek-Used` from each response and shows the week's usage under **Sources & limits**. Above 75% of `EPO_OPS_WEEKLY_QUOTA_BYTES` (default 4 GB), automatic checks and live search stop, while manual Refresh still works. Measured costs: the two-year backfill in `npm run seed` used about 33 MB, filling in missing English abstracts about 21 MB more, an incremental check well under 1 MB, a search up to about 0.4 MB, and tracking a narrow term well under 1 MB.
 
 ## Data and limits
 
-- **Live data.** The default adapter uses the [DataToll Google Patents endpoint](https://datatoll.app/google-patents), an independent, keyless gateway. One query asks for up to six enriched records. The API returns far fewer than the whole corpus. It can throttle or fail. Its documentation advertises 20 free calls per IP per 24 hours, but the first response in local testing reported just nine remaining. Treat it as a small shared quota. Search terms go to the gateway. Never put secrets in search terms.
-- **Freshness.** The server checks one group on start when due and rotates through the monitored groups every 12 hours. A manual refresh checks the next group. Refresh inside Invitris filings requests the company specifically. Refresh reuses the last successful check for five minutes across all users. The timestamp is for the most recent group, not a full scan. Topic queries use an approximately two-year priority window. Text searches are unrestricted by date and combine returned records with matching saved publications. Google can match text outside the abstract. Identical searches are cached for 20 minutes. Ranking and digest windows use publication dates.
-- **Resilience.** The UI reads the local database first and polls that database once per minute while visible. The server coalesces duplicate work, serializes upstream calls with a six-second minimum interval, bounds the queue, honors Retry-After and applies exponential backoff. HTTP 503 opens the circuit for at least two minutes. HTTP 429 pauses gateway requests for at least one hour. No retries occur within a request. The cooldown deadline persists in SQLite. An interrupted or invalid batch cannot replace good data. The feed retains up to 3,000 displayed publications and 250 separate recent query caches. A failed search can show previously saved matches. If none exist, the prior view stays in place. The interface labels these cases.
-- **Coverage.** A rolling sample can miss filings, jurisdictions, names, translations, amendments and family members. The [WIPO publication timetable](https://www.wipo.int/en/web/pct-system/faqs/faqs) normally puts PCT publication around 18 months after priority. Indexing introduces further delays. Assignee data may reflect original applicants. Always verify ownership, claims and legal status with the relevant office. No legal analysis is provided.
-- **Families.** Use source family IDs where available. Google groups results, but the gateway usually omits family IDs. For cross-query duplicates the app approximates a family by priority date plus normalised title. Starter records without family data fall back to title matching. This can split renamed equivalents or merge unrelated documents. CSV leaves unavailable family IDs blank.
-- **Scoring.** Title and abstract rules use the strongest match. Direct cell-free, phage and tailocin hits lead. A watch adds two points up to 95. After one year three points are deducted. Explanations reflect the matched terms, not claim interpretation. Each view filters before choosing one representative per family. The CSV and email cover all matching pages.
-- **Startup data.** The selected public Google Patents documents in `data/seed.json` were cross-checked against [EMBL-EBI SureChEMBL](https://www.surechembl.org/api/docs), which supplied bibliographic records and abstracts during an outage. Capitalisation and whitespace are normalised. The cache is labelled Saved until the first successful check. Historical records remain visible when newer batches arrive. The wordmark comes from the [Invitris website](https://www.invitris.com/). This project is independent.
+- **Coverage.** OPS covers more than 100 patent authorities, including WO, EP, US, CN, JP and KR, and is updated weekly. Searches match titles and abstracts only, not claims or full text, so a term that appears only in the claims is not found.
+- **Publication lag.** Applications are normally published 18 months after their priority date, and indexing adds days to weeks. The newest inventions are not visible yet.
+- **Families.** Records are grouped by EPO DOCDB family ID. The app shows one member per family and prefers WO, then EP, then US, because those carry English abstracts.
+- **Names and abstracts.** Applicant names are as filed and may not reflect current ownership. Names in Chinese, Japanese or Korean script are shown in EPO's romanised form. Some documents have no English abstract, and the page says so.
+- **Legal status.** Legal status is not checked, and no legal analysis is provided. Verify ownership, claims and status with the relevant office.
+- **Scoring.** The strongest title or abstract match sets the score. Direct cell-free, phage and tailocin matches score 85 to 95. Adjacent topics such as mRNA manufacturing, GMP automation, personalised therapies and protein design are capped lower, so repeated generic terms cannot outrank a direct match. A watched assignee adds 2 points, and publications more than a year old lose 3. The "why it matters" line describes the matched terms, not the claims.
+- **Startup data.** `data/seed.json` is a two-year OPS backfill of every topic and watched assignee, created with `npm run seed`. It also includes WO2015116531A1 so that publication can be looked up offline. Rebuild it occasionally so that a fresh container needs only a small catch-up check.
+
+The wordmark comes from the [Invitris website](https://www.invitris.com/). This project is independent.
 
 ## Configuration
 
-Export variables in the server environment. No client-side secrets or local env files are needed.
-
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| HOST, PORT | 127.0.0.1, 3000 | Production server listener. The container uses 0.0.0.0 and 8080. |
-| DB_PATH | .cache/monitor.sqlite | Use a writable persistent file. Fly uses /data/patents.sqlite. |
-| AUTO_REFRESH | on | Set to off to disable scheduled checks during tests. |
-| GOOGLE_ACCESS | gateway | Set to direct for local Google search and publication parser diagnostics only. The direct endpoints are undocumented and subject to HTTP 503. There is no automatic failover. |
-| FLY_APP_NAME, FLY_ORG | unset | Deployment target and billing organisation. |
-| FLY_API_TOKEN | unset | Optional alternative to a signed-in Fly CLI. |
-| EPO_OPS_KEY, EPO_OPS_SECRET | unset | Future OPS integration only. |
+| EPO_OPS_KEY, EPO_OPS_SECRET | unset | OPS credentials. Required for live data. |
+| EPO_OPS_WEEKLY_QUOTA_BYTES | 4000000000 | Weekly allowance used for the 75% budget guard. |
+| HOST, PORT | 127.0.0.1, 3000 | Listener. The container uses 0.0.0.0, and Render supplies PORT. |
+| DB_PATH | .cache/monitor.sqlite | SQLite file. The container uses /data/patents.sqlite. |
+| AUTO_REFRESH | on | Set to off to disable background checks, for example in tests. |
+| TRUST_PROXY | unset | Set when a proxy other than Render's sets X-Forwarded-For. |
 
-`PatentSource` in `src/server/source.ts` defines search, publication lookup and rate-limit status. Return an inline document when available to avoid extra lookups. Implement the interface with OPS, PatentsView or Lens and wire it in `src/server/api.ts`. Adjust the source disclosure and search syntax when switching. No UI, scoring or persistence rewrite is required.
+`PatentSource` in `src/server/source.ts` defines the source interface: search, fetch and status. To add PatentsView or Lens, implement it and return it from `sourceFromEnv` in `src/server/ops.ts`. The UI, scoring and storage need no changes.
 
 ## Tests
 
-`npm test` exercises ranking, parser behaviour, deduplication, rollback, persistence, backoff and cache safety without network access. `npm run build` includes strict TypeScript checks.
+`npm test` runs offline. It covers OPS parsing against real recorded responses (including WO2015116531A1 as Synphagen LLC, 6 Aug 2015), token renewal, throttling, quota rejection, incremental checks, family de-duplication, window splitting, failure handling across restarts, search fallbacks and the HTTP API. `npm run build` includes strict TypeScript checks.
 
-Run `AUTO_REFRESH=off PORT=3430 DB_PATH=:memory: npm start` after building. In a second terminal run `npm run test:e2e -- tests/ui.spec.ts`. The suite uses local Chrome and intercepts upstream actions, reads actual clipboard contents, tests both copy fallbacks, inspects downloaded files, checks current and fixed dates and exercises narrow touch screens. Override BROWSER_CHANNEL or BASE_URL if needed.
+For the browser suites, build first, then start the server and run the tests in a second terminal:
 
-Use `LIVE=1 npm run test:e2e -- tests/live.spec.ts` on a fresh instance with scheduling off for the separate real-source test. This consumes quota and intentionally fails on stale data or an upstream outage. Wait out any active cooldown before retrying. Do not treat a cached or offline pass as a release check.
+```sh
+AUTO_REFRESH=off PORT=3430 DB_PATH=:memory: npm start
+npm run test:e2e -- tests/ui.spec.ts            # simulated source responses, real clipboard and downloads
+LIVE=1 npm run test:e2e -- tests/live.spec.ts   # real EPO searches and refresh; start the server with credentials
+```
 
-[Local verification results and screenshots](docs/verification.md)
+[Verification results and screenshots](docs/verification.md)

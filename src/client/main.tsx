@@ -1,9 +1,9 @@
 import { useState, useEffect, useRef, useMemo, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowDownWideNarrow, ArrowRight, ArrowUpRight, Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Info, Layers, LoaderCircle, RefreshCw, Search, X } from 'lucide-react'
+import { ArrowDownWideNarrow, ArrowRight, ArrowUpRight, Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Info, Layers, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { digest, families, matches, rank, recent } from '../shared/catalog.ts'
-import type { Feed, Patent, Update } from '../shared/model.ts'
-import { topics, watches } from '../shared/ranking.ts'
+import type { Feed, Job, Patent, RefreshResult, SearchResult, Status, TrackResult } from '../shared/model.ts'
+import { topics, trackedTopic, watches } from '../shared/ranking.ts'
 import { Helix } from './Helix.tsx'
 import { PatentRow } from './PatentRow.tsx'
 import { Modal, Sources, stamp } from './Modal.tsx'
@@ -16,7 +16,42 @@ type View = keyof typeof views
 const pageSize = 8
 const empty: Patent[] = []
 const numberOf = (n: number) => n + (n === 1 ? ' patent family' : ' patent families')
-const cooldown = (ms: number) => ms > Date.now() ? ' Retry after ' + stamp(ms) + '.' : ''
+const cooldown = (ms: number) => ms > Date.now() ? ' Next attempt after ' + stamp(ms) + '.' : ''
+const families_ = (n: number) => n + (n === 1 ? ' new patent family' : ' new patent families')
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+
+// The browser keeps its own copy of tracked terms, so a server that lost its disk
+// (for example a free hosting tier after a restart) gets them back on the next visit.
+const storageKey = 'invitris-tracked-terms'
+function storedTerms(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(storageKey) ?? '[]'); return Array.isArray(v) ? v.filter(t => typeof t === 'string') : [] }
+  catch { return [] }
+}
+function storeTerms(terms: string[]) {
+  try { localStorage.setItem(storageKey, JSON.stringify([...new Set(terms)])) } catch { /* private mode: server copy still works */ }
+}
+const quoted = (t: string) => '“' + t + '”'
+
+function trackNote(r: TrackResult) {
+  if (r.state === 'exists') return quoted(r.term) + ' is already tracked.'
+  if (r.state === 'broad') return quoted(r.term) + ' matches ' + r.total.toLocaleString('en-GB') + ' publications from the past year. Use a more specific term.'
+  if (r.state === 'limit') return 'Up to 12 terms can be tracked. Remove one first.'
+  if (r.state === 'invalid') return 'Enter a term of up to 60 characters.'
+  if (r.state === 'cooldown') return 'EPO asked this server to pause. Try again later.' + cooldown(r.status.source.retryAt)
+  if (r.state === 'unconfigured') return 'This server has no EPO credentials, so terms cannot be tracked.'
+  return 'EPO did not respond (' + r.error + '). ' + quoted(r.term) + ' was not added.'
+}
+
+function searchNote(r: SearchResult, saved: number) {
+  const savedNote = saved ? saved + ' saved ' + (saved === 1 ? 'match' : 'matches') : 'no saved matches'
+  if (r.state === 'live') return 'EPO searched ' + stamp(r.checkedAt) + ' · ' + r.live + ' matching ' + (r.live === 1 ? 'family' : 'families') + ' in titles and abstracts'
+  if (r.state === 'cached') return 'Same search ran at ' + stamp(r.checkedAt) + '. Showing those results with ' + savedNote + '.'
+  if (r.reason === 'unconfigured') return 'This server has no EPO credentials. Showing ' + savedNote + '.'
+  if (r.reason === 'cooldown') return 'EPO asked this server to pause. Showing ' + savedNote + '.' + cooldown(r.retryAt)
+  if (r.reason === 'budget') return 'The weekly EPO quota is mostly used, so searches use saved data. Showing ' + savedNote + '.'
+  if (r.reason === 'error') return 'EPO did not respond (' + r.error + '). Showing ' + savedNote + '.' + cooldown(r.retryAt)
+  return 'Showing ' + savedNote + '.'
+}
 
 function Filter({ icon, label, value, options, change }: {
   icon: ReactNode, label: string, value: string, options: readonly {id:string,label:string}[], change:(v:string)=>void
@@ -49,13 +84,14 @@ function App() {
   const [view,setView] = useState<View>(getView)
   const [feed,setFeed] = useState<Feed>()
   const [input,setInput] = useState('')
-  const [search,setSearch] = useState<{term:string, patents:Patent[]}>()
+  const [search,setSearch] = useState<{term:string, patents:Patent[], pending?:boolean}>()
   const [topic,setTopic] = useState('')
   const [owner,setOwner] = useState('')
   const [sort,setSort] = useState('')
   const [page,setPage] = useState(1)
   const [days,setDays] = useState(30)
   const [busy,setBusy] = useState<'search' | 'refresh'>()
+  const [progress,setProgress] = useState('')
   const [message,setMessage] = useState('')
   const [modal,setModal] = useState<'sources' | 'copy'>()
   const [copied,setCopied] = useState(false)
@@ -63,6 +99,30 @@ function App() {
   const searchField = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   const requestId = useRef(0)
+  const revision = useRef(-1)
+  const synced = useRef(false)
+  function loadFeed() {
+    return api<Feed>('feed').then(data => {
+      revision.current = data.revision
+      setFeed(data)
+      setOffline(false)
+      if (!synced.current) { synced.current = true; void restoreTerms(data.terms) }
+    }).catch(() => setOffline(true))
+  }
+  /** Re-add terms this browser tracked that the server no longer has. */
+  async function restoreTerms(server: string[]) {
+    const known = new Set(server.map(t => t.toLowerCase()))
+    const keep = [...server]
+    for (const term of storedTerms()) {
+      if (known.has(term.toLowerCase())) continue
+      try {
+        const r = await api<TrackResult>('terms', { add: term })
+        if (r.state === 'added' || r.state === 'exists' || r.state === 'cooldown' || r.state === 'error') keep.push(term)
+        setFeed(prev => prev && { ...prev, ...r.status })
+      } catch { keep.push(term) }
+    }
+    storeTerms(keep)
+  }
   const isDigest = view === 'digest'
   const own = view === 'own'
 
@@ -85,20 +145,25 @@ function App() {
         searchField.current.focus()
       }
     }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // Poll the light status endpoint; download the feed only when stored data changed.
     const load = () => {
+      clearTimeout(timer)
       if (document.hidden) return
-      api<Feed>('feed').then(data => {
-        setFeed(prev => !prev || data.checkedAt >= prev.checkedAt ? data : prev)
+      api<Status>('status').then(status => {
         setOffline(false)
-      }).catch(() => setOffline(true))
+        if (status.revision !== revision.current) loadFeed()
+        else setFeed(prev => prev && { ...prev, ...status })
+        timer = setTimeout(load, status.job?.state === 'running' ? 3000 : 60_000)
+      }).catch(() => { setOffline(true); timer = setTimeout(load, 60_000) })
     }
-    load()
-    const timer = setInterval(load, 60_000)
+    loadFeed()
+    timer = setTimeout(load, 3000)
     window.addEventListener('hashchange', navigate)
     document.addEventListener('visibilitychange', load)
     window.addEventListener('keydown', keys)
     return () => {
-      clearInterval(timer)
+      clearTimeout(timer)
       window.removeEventListener('hashchange', navigate)
       document.removeEventListener('visibilitychange', load)
       window.removeEventListener('keydown', keys)
@@ -111,8 +176,13 @@ function App() {
   },[copied])
 
   const base = search?.patents ?? feed?.patents ?? empty
-  const ranked = useMemo(() => base.map(rank), [base])
-  const scope = ranked.filter(p => (!own || p.watches.includes('invitris')) && (!isDigest || recent(p,days)))
+  const terms = feed?.terms ?? empty as unknown as string[]
+  const termKey = terms.join('\n')
+  const ranked = useMemo(() => base.map(p => rank(p, terms)), [base, termKey])
+  // Records that matched a term no longer tracked drop out of the feed; searches show everything.
+  const scope = ranked.filter(p => (search || p.score > 0) && (!own || p.watches.includes('invitris')) && (!isDigest || recent(p,days)))
+  const topicOptions = terms.length ? [...topics, trackedTopic] : topics
+  const tracked = !!search && terms.some(t => t.toLowerCase() === search.term.toLowerCase())
   const others = [...new Set(scope.filter(p => !p.watches.length).map(p=>p.assignee))].sort()
   const assignees = [...watches,...others.map(label => ({ id:'org-'+label, label }))]
   const rows = families(scope.filter(p => (!topic || p.topics.includes(topic)) &&
@@ -120,55 +190,120 @@ function App() {
   const pages = Math.max(1,Math.ceil(rows.length/pageSize))
   const current = Math.min(page,pages)
   const slice = rows.slice((current-1)*pageSize, current*pageSize)
-  const problem = offline || (feed && feed.lastFailure > (feed.isSeed ? 0 : feed.checkedAt))
+  const running = feed?.job?.state === 'running'
+  const problem = offline || (!!feed && feed.lastFailure > feed.checkedAt && feed.job?.state !== 'running')
+
+  /** Poll a running background job, showing its progress, until nothing is running. */
+  async function follow(status: Status, id: number): Promise<Job | null> {
+    while (status.job?.state === 'running') {
+      setProgress('Checking EPO · ' + status.job.label + ' (' + status.job.step + ' of ' + status.job.steps + ')')
+      await sleep(1500)
+      if (id !== requestId.current) return null
+      status = await api<Status>('status')
+    }
+    return status.job
+  }
+
+  async function track(term: string) {
+    if (busy) return
+    const id = ++requestId.current
+    setBusy('refresh')
+    setMessage('')
+    setProgress('Counting EPO publications for ' + quoted(term) + '…')
+    try {
+      const result = await api<TrackResult>('terms', { add: term })
+      if (id !== requestId.current) return
+      setFeed(prev => prev && { ...prev, ...result.status })
+      if (result.state !== 'added') {
+        if (result.state === 'exists') storeTerms([...storedTerms(), term])
+        setMessage(trackNote(result))
+        return
+      }
+      storeTerms([...storedTerms(), result.term])
+      const job = await follow(result.status, id)
+      await loadFeed()
+      if (id !== requestId.current) return
+      setMessage(job?.state === 'failed'
+        ? 'Tracking ' + quoted(result.term) + '. The first check stopped (' + job.error + '); the next refresh retries it.'
+        : 'Tracking ' + quoted(result.term) + ' on every refresh · EPO lists ' + result.total.toLocaleString('en-GB') + ' '
+          + (result.total === 1 ? 'publication' : 'publications') + ' from the past year; '
+          + (job?.added ? job.added + ' new to the feed' : 'all relevant ones were already in the feed')
+          + '. Choose “Tracked terms” under topics to see them.')
+    } catch (e) {
+      if (id === requestId.current) setMessage((e as Error).message === '429' ? 'Please wait a minute and try again.' : 'Could not add the term. Nothing was changed.')
+    } finally { if (id === requestId.current) { setBusy(undefined); setProgress('') } }
+  }
+
+  async function untrack(term: string) {
+    if (busy) return
+    try {
+      const result = await api<TrackResult>('terms', { remove: term })
+      storeTerms(storedTerms().filter(t => t.toLowerCase() !== term.toLowerCase()))
+      setFeed(prev => prev && { ...prev, ...result.status })
+      setMessage('Stopped tracking ' + quoted(term) + '. Filings found only through it no longer appear in the feed.')
+    } catch { setMessage('Could not remove the term. Nothing was changed.') }
+  }
 
   async function refresh() {
     if (busy) return
     const id = ++requestId.current
     setBusy('refresh')
     setMessage('')
+    setProgress('')
     try {
-      const result = await api<Update>('refresh', own ? { scope:'Invitris' } : {})
-      const next = await api<Feed>('feed')
-      setFeed(next)
-      setOffline(false)
+      const result = await api<RefreshResult>('refresh', {})
+      const status = result.status
       if (id !== requestId.current) return
-      if (result.state === 'unavailable') {
-        setMessage('Google Patents is unavailable. The last saved feed is unchanged.' + cooldown(result.retryAt))
-      } else {
-        const summary = result.state === 'cached' ? 'Using the recent check for ' + result.scope + ' · ' + stamp(result.checkedAt) :
-          result.scope + ' checked · ' + (result.added ? result.added + ' publications added' : 'No new publications')
-        setMessage(summary + (search ? '. Clear search to see the feed.' : ''))
+      if (result.state === 'recent') {
+        setMessage('Checked against EPO at ' + stamp(status.checkedAt) + '. EPO publishes weekly, so the feed is current.')
+        return
       }
+      if (result.state === 'cooldown') {
+        setMessage('EPO asked this server to pause. The saved feed is unchanged.' + cooldown(status.source.retryAt))
+        return
+      }
+      if (result.state === 'unconfigured') {
+        setMessage('This server has no EPO credentials, so it cannot check for new publications. The saved feed is shown.')
+        return
+      }
+      // Started or already running: follow the background job to its end.
+      const job = await follow(status, id)
+      if (id !== requestId.current) return
+      await loadFeed()
+      if (id !== requestId.current) return
+      const latest = await api<Status>('status')
+      if (!job) setMessage('Checked against EPO at ' + stamp(latest.checkedAt) + '.')
+      else if (job.state === 'failed') setMessage('The check stopped: ' + job.error + '. The saved feed is unchanged.' + cooldown(latest.source.retryAt))
+      else setMessage('EPO checked ' + stamp(job.finishedAt) + ' · ' + (job.added ? families_(job.added) : 'no new publications since the last check') +
+        (search ? '. Clear the search to see the feed.' : ''))
     } catch (e) {
       if (id !== requestId.current) return
       setMessage((e as Error).message === '429' ? 'Please wait a minute. The feed is unchanged.' : 'Refresh failed. The displayed records are unchanged.')
-    } finally { if (id === requestId.current) setBusy(undefined) }
+    } finally { if (id === requestId.current) { setBusy(undefined); setProgress('') } }
   }
 
   async function submit() {
     const q = input.trim()
     if (!q || busy) return
     const id = ++requestId.current
+    // Stored matches appear at once; live EPO results follow.
+    const local = (feed?.patents ?? []).filter(p => matches(p, q))
     setBusy('search')
+    setSearch({ term:q, patents:local, pending:true })
+    setTopic('')
+    setOwner('')
+    setPage(1)
     setMessage('')
     try {
-      const result = await api<Update>('search', { q })
+      const result = await api<SearchResult>('search', { q })
       if (id !== requestId.current) return
-      let patents = result.patents
-      if (result.state === 'unavailable') {
-        if (!patents.length) patents = (feed?.patents ?? []).filter(p => matches(p,q))
-        setMessage('Google Patents is unavailable. ' + (patents.length ? 'Showing saved matches.' : 'Previous results kept.') + cooldown(result.retryAt))
-        if (!patents.length) return
-      } else {
-        setMessage((result.state === 'fresh' ? 'Google Patents checked' : 'Cached search') + ' · ' + stamp(result.checkedAt))
-      }
-      setSearch({ term:q, patents })
-      setTopic('')
-      setOwner('')
-      setPage(1)
+      setSearch({ term:q, patents:result.patents })
+      setMessage(searchNote(result, result.patents.length - result.live))
     } catch (e) {
-      if (id === requestId.current) setMessage((e as Error).message === '429' ? 'Please wait a minute. Previous results kept.' : 'Search failed. Previous results kept.')
+      if (id !== requestId.current) return
+      setSearch({ term:q, patents:local })
+      setMessage(((e as Error).message === '429' ? 'Please wait a minute before searching again.' : 'Live search failed.') +
+        ' Showing ' + local.length + ' saved ' + (local.length === 1 ? 'match' : 'matches') + '.')
     } finally { if (id === requestId.current) setBusy(undefined) }
   }
 
@@ -188,9 +323,10 @@ function App() {
         <a href="#feed" className="brand" onClick={reset}><img src="/invitris.png" alt="Invitris"/></a>
         <nav>{(Object.keys(views) as View[]).map(key =>
           <a key={key} href={'#'+key} aria-current={key===view ? 'page' : undefined} onClick={() => { if (key===view) reset() }}>{views[key]}</a>)}</nav>
-        <div className="status" title={feed && stamp(feed.checkedAt)}>
-          <span className={problem || feed?.isSeed ? 'dot saved' : 'dot'}/>
-          {feed ? (problem || feed.isSeed ? 'Saved ' : 'Checked ') + stamp(feed.checkedAt) : offline ? 'Offline' : 'Loading feed'}
+        <div className="status" title={feed?.checkedAt ? 'Last complete check against EPO' : 'Startup data, retrieved from EPO'}>
+          <span className={problem || !feed?.checkedAt ? 'dot saved' : 'dot'}/>
+          {!feed ? offline ? 'Offline' : 'Loading feed' : running ? 'Updating from EPO' :
+            feed.checkedAt ? 'Checked ' + stamp(feed.checkedAt) : 'Saved ' + stamp(feed.seedAt)}
         </div>
         <button className="button primary refresh" disabled={!!busy} onClick={refresh}>
           <RefreshCw size={16} className={busy==='refresh' ? 'spin' : ''}/>{busy==='refresh' ? 'Checking…' : 'Refresh'}
@@ -224,21 +360,31 @@ function App() {
         </form>}
         {isDigest && <div className="period">{[14,30,90].map(d =>
           <button key={d} aria-pressed={days===d} onClick={()=>{setDays(d);setPage(1);setOwner('');setTopic('');setCopied(false)}}>{d} days</button>)}</div>}
-        <Filter icon={<Layers size={17}/>} label="All topics" value={topic} options={topics} change={v=>{setTopic(v);setPage(1);setCopied(false)}}/>
+        <Filter icon={<Layers size={17}/>} label="All topics" value={topic} options={topicOptions} change={v=>{setTopic(v);setPage(1);setCopied(false)}}/>
         {!own && <Filter icon={<Building2 size={17}/>} label="All assignees" value={owner} options={assignees} change={v=>{setOwner(v);setPage(1);setCopied(false)}}/>}
         {isDigest && <button className="button primary copy" onClick={copyDigest} disabled={!rows.length}>
           {copied ? <><Check size={17}/>Copied</> : <><Copy size={17}/>Copy digest</>}</button>}
         {exportCSV}
       </div>
-      <div className="sourceLine"><Info size={15}/><span>v1 runs on Google Patents. For production, move to a credentialed source such as EPO OPS.{' '}
-        <button onClick={()=>setModal('sources')}>How to get credentials <ArrowUpRight size={14}/></button></span>
+      <div className="sourceLine"><Info size={15}/><span>Data from EPO Open Patent Services, the European Patent Office’s official API. Searches cover titles and abstracts.{' '}
+        <button onClick={()=>setModal('sources')}>Sources &amp; limits <ArrowUpRight size={14}/></button></span>
       </div>
+      {view === 'feed' && <div className="tracked" aria-label="Tracked terms">
+        <span className="label">Tracked terms</span>
+        {terms.map(t => <span className="chip" key={t}>{t}
+          <button aria-label={'Stop tracking ' + t} title="Stop tracking" disabled={!!busy} onClick={() => void untrack(t)}><X size={13}/></button></span>)}
+        {!terms.length && <span className="hint">Search for a term, then choose Track in feed to check it on every refresh.</span>}
+      </div>}
       <div role="status" className="notice" hidden={!busy && !message && !problem}>
-        {busy ? busy === 'refresh' ? 'Checking Google Patents for new publications…' : 'Searching Google Patents and checking publication records…' :
-          message || (offline ? 'Server unavailable. Refresh to try again.' : 'Last check failed. The saved feed is unchanged.')}
+        {busy ? busy === 'refresh' ? progress || 'Checking EPO for new publications…' :
+          (search?.patents.length ? search.patents.length + ' saved ' + (search.patents.length === 1 ? 'match' : 'matches') + ' · searching EPO…' : 'Searching EPO…') :
+          message || (offline ? 'Server unavailable. Reload to try again.' : 'The last automatic check did not finish. The saved feed is unchanged.' + cooldown(feed?.source.retryAt ?? 0))}
       </div>
       <div className="results" ref={list}>
         <div><b>{numberOf(rows.length)}</b>{search && <span className="term"> for “{search.term}”</span>}
+          {search && !search.pending && !tracked && feed?.source.configured &&
+            <button className="trackTerm" disabled={!!busy} onClick={() => void track(search.term)}><Plus size={14}/>Track in feed</button>}
+          {search && tracked && <span className="trackedNote"><Check size={14}/>Tracked</span>}
           {(topic || owner) && <button className="remove" onClick={()=>{setTopic('');setOwner('');setPage(1)}}>Clear filters</button>}</div>
         <Filter label="Sort by" value={sort} icon={<ArrowDownWideNarrow size={16}/>} change={v=>{setSort(v);setPage(1);setCopied(false)}} options={[{id:'',label:'Relevance'},{id:'new',label:'Newest first'}]}/>
       </div>

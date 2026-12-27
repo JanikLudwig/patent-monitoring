@@ -63,6 +63,11 @@ const signals: Signal[] = [
     why: 'Tail-derived particles offer an alternative to whole phages in Invitris’s target market.',
   },
   {
+    topic: 'tailocin', title: 93, abstract: 86,
+    pattern: /\b(?:synthetic |engineered |artificial )?phage like particles?\b/,
+    why: 'Synthetic phage-like particles are a phage-derived delivery format that Invitris also files on.',
+  },
+  {
     topic: 'tailocin', title: 92, abstract: 85,
     pattern: /\bcontractile injection (?:systems?|complexes?|machiner\w*)\b/,
     why: 'Contractile injection systems are relevant to phage-derived delivery at Invitris.',
@@ -152,7 +157,21 @@ function relevanceNote(signal: Signal | undefined, title: string) {
   return signal?.why
 }
 
-export function classify(patent: PatentText) {
+// Phage uses outside human medicine share production know-how but not Invitris's market.
+const nonHuman = /\b(?:livestock|poultry|chickens?|broilers?|ducks?|geese|pigs?|piglets?|swine|porcine|cattle|bovine|calves|sheep|aquaculture|aquatic|fish|shrimps?|prawns?|crabs?|plants?|crops?|agricultur\w*|food ?borne|food safety|food preservation|foods?|feed additives?|feeds?|farms?|veterinary|biocontrol|wastewater|sewage|soil|riemerella|pullorum|avian)\b/
+const human = /\b(?:patients?|humans?|clinical|hospital\w*|nosocomial|medicine|medical|pharmaceutical)\b/
+// Utility models are short-term protection for devices: weaker signals than patent applications.
+const utilityModel = /^(?:CN\d+U|DE\d+U1|JP\d+U|KR\d+Y1|CZ\d+U1|AT\d+U1|ES\d+U)$/
+
+/** Tracked terms match when every word occurs, in any order, like the EPO title-and-abstract search. */
+export function termMatcher(term: string) {
+  const words = normalise(term).replace(/[^\p{L}\p{N} ]+/gu, ' ').split(' ').filter(Boolean)
+  return (text: string) => words.length > 0 && words.every(w => text.includes(w))
+}
+
+export const trackedTopic = { id: 'tracked', label: 'Tracked terms', description: 'Terms added from the search bar' }
+
+export function classify(patent: PatentText, terms: readonly string[] = []) {
   const title = normalise(patent.title)
   const abstract = normalise(patent.abstract)
   const assignee = normalise(patent.assignee)
@@ -166,10 +185,22 @@ export function classify(patent: PatentText) {
   const watchOnly = watch?.id === 'invitris' ? 'Invitris is listed as an assignee.'
     : watch ? `${watch.label} is on the watchlist. No direct topic match appears in the title or abstract.`
     : 'No monitored topic or assignee appears in this record.'
+  const outsideHumanMedicine = (best?.topic === 'phage' || best?.topic === 'tailocin') &&
+    (nonHuman.test(title) || (nonHuman.test(abstract) && !human.test(title + ' ' + abstract)))
+  const penalty = (outsideHumanMedicine ? 8 : 0) + (utilityModel.test(patent.publicationNumber) ? 6 : 0)
+  const topicScore = best ? Math.min(95, best.score + (watch ? 2 : 0)) - penalty : watch ? 42 : 0
+  // Tracked terms put filings in the feed but stay below direct topic matches (85 and up).
+  const term = terms.map(t => { const m = termMatcher(t); return { t, score: m(title) ? 78 : m(abstract) ? 70 : 0 } })
+    .filter(x => x.score > 0).sort((a, b) => b.score - a.score)[0]
+  const termWins = !!term && term.score > topicScore
+  const topicList = [...new Set<string>(hits.map(hit => hit.topic))]
   return {
-    score: best ? Math.min(95, best.score + (watch ? 2 : 0)) : watch ? 42 : 0,
-    why: relevanceNote(best, title) ?? watchOnly,
-    topics: [...new Set<string>(hits.map(hit => hit.topic))],
+    score: termWins ? Math.min(80, term.score + (watch ? 2 : 0)) : topicScore,
+    why: (watch?.id === 'invitris' && (best || term) ? 'Invitris filing. ' : '') +
+      (termWins ? `Matches the tracked term “${term.t}”.`
+        : outsideHumanMedicine ? 'This phage use is outside human medicine, so it shares production methods with Invitris but not its market.'
+        : relevanceNote(best, title) ?? watchOnly),
+    topics: term ? (termWins ? ['tracked', ...topicList] : [...topicList, 'tracked']) : topicList,
     watches: matches.map(w => w.id),
   }
 }

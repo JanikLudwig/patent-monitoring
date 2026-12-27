@@ -1,13 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parsePublication, parseResults } from '../src/server/google.ts'
 import { csv, families, rank, recent } from '../src/shared/catalog.ts'
 import { topics, watches } from '../src/shared/ranking.ts'
 import type { Batch } from '../src/server/store.ts'
 
 const seed = JSON.parse(readFileSync('data/seed.json','utf8')) as Batch
-const rows = seed.patents.map(rank)
+const rows = seed.patents.map(p => rank(p))
 
 test('seed has all seven topics, all seven assignees and strong direct hits above adjacent hits', () => {
   for (const { id } of topics) assert.ok(rows.some(p => p.topics.includes(id)),id)
@@ -26,25 +25,6 @@ test('representative selected by sort mode, dates use inclusive UTC calendar win
   assert.equal(recent(best,14,now),false)
   assert.equal(recent(last,14,now),true)
   assert.ok(csv([best]).includes(`"'=Risk, ""quoted"""`))
-})
-
-test('published date and current assignee come from dedicated fields, nested markup is stripped', () => {
-  const html = `<span itemprop="title">Therapeutic phages and methods for delivery of nucleic acids for therapeutic uses</span>
-    <dd itemprop="publicationNumber">WO2015116531A1</dd>
-    <dd itemprop="assigneeCurrent" repeat>Synphagen LLC</dd>
-    <dd itemprop="assigneeOriginal" repeat>Synphagen LLC</dd>
-    <time itemprop="filingDate">2015-01-26</time><time itemprop="publicationDate" datetime="2015-08-06">2015-08-06</time>
-    <section itemprop="abstract" itemscope><h2>Abstract</h2><div itemprop="content" html>
-    <div class="abstract">An example <b>abstract</b> &amp; text.</div></div></section>
-    <section itemprop="description" itemscope>Ignore this content</section>
-    <section itemprop="family" itemscope><h1>Family</h1><h2>ID=53757657</h2></section>`
-  const p = parsePublication(html,'WO2015116531A1')!
-  assert.equal(p.assignee,'Synphagen LLC')
-  assert.equal(p.publicationDate,'2015-08-06')
-  assert.equal(p.abstract,'An example abstract & text.')
-  assert.equal(p.familyId,'53757657')
-  assert.throws(()=>parsePublication('<html>Sorry...</html>','WO2015116531A1'))
-  assert.throws(()=>parseResults({}))
 })
 
 test('historical Synphagen publication is stored for lookup outside the recent feed', () => {

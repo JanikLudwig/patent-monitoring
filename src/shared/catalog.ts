@@ -27,8 +27,8 @@ export function families(patents: RankedPatent[], newest: boolean) {
   })
 }
 
-export function rank(p: Patent): RankedPatent {
-  const match = classify(p)
+export function rank(p: Patent, terms: readonly string[] = []): RankedPatent {
+  const match = classify(p, terms)
   const older = Date.now() - Date.parse(p.publicationDate) >= 365 * 86400000
   return { ...p, ...match, score: Math.max(0, match.score - (older ? 3 : 0)) }
 }
@@ -49,7 +49,7 @@ export function digest(rows: RankedPatent[], days: number, asOf = new Date()) {
       p.why,
       googleLink(p.publicationNumber),
     ].join('\n')),
-    'Source: Google Patents. Coverage may be incomplete. Legal status has not been verified.',
+    'Source: EPO Open Patent Services (titles and abstracts). Coverage may be incomplete. Legal status has not been verified.',
   ].join('\n\n')
 }
 

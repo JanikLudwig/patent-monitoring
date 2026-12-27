@@ -20,7 +20,7 @@ export class SourceGate {
   private readonly sleep: (ms: number) => Promise<void>
   private readonly jobs = new Map<string, Promise<unknown>>()
   private tail = Promise.resolve()
-  private nextStart = 0
+  private lastStart = -Infinity
   private blockedUntil = 0
   private backoffMs = 0
 
@@ -39,8 +39,13 @@ export class SourceGate {
     }
   }
 
+  /** Stop all requests until the given time without counting it as a failure. */
+  pause(ms: number) {
+    this.blockedUntil = Math.max(this.blockedUntil, this.now() + ms)
+  }
+
   /** Keys identify equivalent requests, including their result type. */
-  run<T>(key: string, task: () => Promise<T>): Promise<T> {
+  run<T>(key: string, task: () => Promise<T>, spacing: () => number = () => this.spacingMs): Promise<T> {
     const existing = this.jobs.get(key)
     if (existing) return existing as Promise<T>
 
@@ -54,9 +59,10 @@ export class SourceGate {
       // Earlier jobs may have opened the circuit while this one was waiting.
       const delay = this.blockedUntil - this.now()
       if (delay > 0) throw unavailable('SOURCE_COOLDOWN', delay)
-      const wait = this.nextStart - this.now()
+      // Spacing is read when the job starts, so it follows the latest throttle signal.
+      const wait = this.lastStart + spacing() - this.now()
       if (wait > 0) await this.sleep(wait)
-      this.nextStart = this.now() + this.spacingMs
+      this.lastStart = this.now()
       try {
         const result = await task()
         this.backoffMs = 0
