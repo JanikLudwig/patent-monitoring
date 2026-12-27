@@ -1,13 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
-import { csv, digest, families, rank, recent } from '../src/shared/catalog.ts'
-import { googleLink, type Feed, type RankedPatent } from '../src/shared/model.ts'
+import { csv, digest, families, matches, rank, recent } from '../src/shared/catalog.ts'
+import { espacenetLink, googleLink, type Feed, type RankedPatent, type Status } from '../src/shared/model.ts'
 import { topics, watches } from '../src/shared/ranking.ts'
 
 // Use the running app and real stored feed. Upstream searches and refreshes are
 // intentionally intercepted so this suite never spends the provider's quota.
 test.beforeEach(async ({ page }) => {
-  await page.route(/\/api\/(search|refresh)$/, route => route.fulfill({ status: 429, json: { error: 'Please wait' } }))
+  await page.route(/\/api\/(search|refresh|terms)$/, route => route.fulfill({ status: 429, json: { error: 'Please wait' } }))
 })
 
 test.afterEach(async ({ page }) => {
@@ -24,7 +24,7 @@ async function openFeed(page: Page) {
   await page.goto('/')
   const feed: Feed = await (await response).json()
   await expect(page.getByRole('article').first()).toBeVisible()
-  return feed.patents.map(rank)
+  return feed.patents.map(p => rank(p, feed.terms))
 }
 
 async function inspectCSV(page: Page, view: string, rows: RankedPatent[]) {
@@ -39,6 +39,7 @@ async function inspectCSV(page: Page, view: string, rows: RankedPatent[]) {
 }
 
 test('all pages, scores, publication details, source links, full feed CSV and coverage dialog', async ({ page }) => {
+  test.setTimeout(600_000) // walks every page of the full stored feed
   const rows = families(await openFeed(page), false)
   expect(rows.length).toBeGreaterThan(8)
   await expect(button(page, 'Previous')).toBeDisabled()
@@ -51,7 +52,8 @@ test('all pages, scores, publication details, source links, full feed CSV and co
   expect(all).toEqual(numbers(rows))
   await expect(button(page, 'Next')).toBeDisabled()
   await inspectCSV(page, 'feed', rows)
-  while (await button(page, 'Previous').isEnabled()) await button(page, 'Previous').click()
+  await openFeed(page)
+  await expect(button(page, 'Previous')).toBeDisabled()
 
   const [first] = rows
   const row = page.getByRole('article').first()
@@ -62,9 +64,10 @@ test('all pages, scores, publication details, source links, full feed CSV and co
   await button(page, 'Expand ' + first.publicationNumber).click()
   await expect(row.locator('.abstract')).toHaveText(first.abstract)
   if (/^\d+$/.test(first.familyId)) await expect(row.locator('.detail')).toContainText('Family ' + first.familyId)
-  await expect(row.getByRole('link')).toHaveCount(2)
-  for (const link of await row.getByRole('link').all()) {
-    await expect(link).toHaveAttribute('href', googleLink(first.publicationNumber))
+  await expect(row.getByRole('link')).toHaveCount(3)
+  const links = await row.getByRole('link').all()
+  for (const [i, link] of links.entries()) {
+    await expect(link).toHaveAttribute('href', i < 2 ? googleLink(first.publicationNumber) : espacenetLink(first.publicationNumber))
     await expect(link).toHaveAttribute('target', '_blank')
     await expect(link).toHaveAttribute('rel', /noreferrer/)
   }
@@ -74,8 +77,9 @@ test('all pages, scores, publication details, source links, full feed CSV and co
   await title.click()
   await expect(title).toHaveAttribute('aria-expanded', 'true')
 
-  await button(page, 'How to get credentials').click()
+  await button(page, 'Sources & limits').click()
   const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('EPO Open Patent Services')
   await expect(dialog).toContainText('EPO_OPS_KEY')
   await expect(dialog).toContainText('EPO_OPS_SECRET')
   await expect(dialog.getByRole('listitem')).toHaveCount(7)
@@ -120,13 +124,14 @@ test('topic and assignee filters, sorting, empty selection, own view and home na
   await expect(ids(page)).toHaveText(numbers(own.slice(0, 8)))
   await expect(owner).toHaveCount(0)
   await inspectCSV(page, 'own', own)
+  const status: Status = await (await page.request.get('/api/status')).json()
   await page.route('**/api/refresh', route => route.fulfill({ json: {
-    state: 'unavailable', retryAt: Date.now() + 120_000, patents: [], checkedAt: 0, added: 0,
+    state: 'cooldown', status: { ...status, source: { ...status.source, retryAt: Date.now() + 120_000 } },
   } }), { times: 1 })
   const pending = page.waitForRequest('**/api/refresh')
   await button(page, 'Refresh').click()
-  expect((await pending).postDataJSON()).toEqual({ scope: 'Invitris' })
-  await expect(page.getByRole('status')).toContainText('The last saved feed is unchanged.')
+  expect((await pending).postDataJSON()).toEqual({})
+  await expect(page.getByRole('status')).toContainText('EPO asked this server to pause. The saved feed is unchanged. Next attempt after')
   await expect(ids(page)).toHaveText(numbers(own.slice(0, 8)))
   await page.getByRole('link', { name: 'Invitris', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Patent feed' })).toHaveAttribute('aria-current', 'page')
@@ -175,8 +180,8 @@ test('14/30/90-day digest, downloaded CSV, real clipboard, legacy copy and manua
   await expect(button(page, 'Export CSV')).toBeDisabled()
 })
 
-test('rate limits preserve the displayed feed and prior search results', async ({ page }) => {
-  await openFeed(page)
+test('rate limits and source pauses keep the feed and show saved matches', async ({ page }) => {
+  const records = await openFeed(page)
   const before = await page.locator('.rows').innerText()
   await button(page, 'Refresh').click()
   await expect(page.getByRole('status')).toContainText('The feed is unchanged')
@@ -186,17 +191,28 @@ test('rate limits preserve the displayed feed and prior search results', async (
   const field = page.getByRole('textbox', { name: 'Search patents' })
   await expect(field).toBeFocused()
   await field.fill('phage')
+  const phage = records.filter(p => matches(p, 'phage'))
   await page.route('**/api/search', route => route.fulfill({ json: {
-    state: 'unavailable', retryAt: Date.now() + 120_000, patents: [], checkedAt: 0, added: 0,
+    state: 'saved', reason: 'cooldown', error: '', retryAt: Date.now() + 120_000, checkedAt: 0, live: 0, total: 0, patents: phage,
   } }), { times: 1 })
   await button(page, 'Submit search').click()
-  await expect(page.getByRole('status')).toContainText('Showing saved matches.')
+  await expect(page.getByRole('status')).toContainText(`EPO asked this server to pause. Showing ${phage.length} saved matches.`)
   await expect(page.locator('.term')).toContainText('phage')
-  const saved = await page.locator('.rows').innerText()
+  await expect(ids(page)).toHaveText(numbers(families(phage, false).slice(0, 8)))
+  const tailocin = records.filter(p => matches(p, 'tailocin'))
   await field.fill('tailocin')
   await field.press('Enter')
-  await expect(page.getByRole('status')).toContainText('Previous results kept.')
-  expect(await page.locator('.rows').innerText()).toBe(saved)
+  await expect(page.getByRole('status')).toContainText(`Please wait a minute before searching again. Showing ${tailocin.length} saved`)
+  await expect(ids(page)).toHaveText(numbers(families(tailocin, false).slice(0, 8)))
+  // Tracking a term that is too broad changes nothing and says why.
+  const status: Status = await (await page.request.get('/api/status')).json()
+  await page.route('**/api/terms', route => route.fulfill({ json: {
+    state: 'broad', term: 'tailocin', total: 4210, error: '', status,
+  } }), { times: 1 })
+  await button(page, 'Track in feed').click()
+  await expect(page.getByRole('status')).toContainText('“tailocin” matches 4,210 publications from the past year. Use a more specific term.')
+  await expect(page.locator('.chip')).toHaveCount(0)
+  await expect(page.locator('.tracked .hint')).toContainText('Track in feed')
   await button(page, 'Clear search').click()
   expect(await page.locator('.rows').innerText()).toBe(before)
   await field.fill('another query')
@@ -219,7 +235,7 @@ test.describe('mobile', () => {
       await page.getByRole('button', { name: /^Expand / }).first().tap()
       await expect(page.locator('.detail')).toBeVisible()
       await fits()
-      await button(page, 'How to get credentials').tap()
+      await button(page, 'Sources & limits').tap()
       await expect(page.getByRole('dialog')).toBeVisible()
       await fits()
       await button(page, 'Close').tap()
