@@ -320,7 +320,7 @@ function App() {
   return <>
     <header>
       <div className="wrap navBar">
-        <a href="#feed" className="brand" onClick={reset}><img src="/invitris.png" alt="Invitris"/></a>
+        <a href="#feed" className="brand" onClick={reset}>Patent monitor</a>
         <nav>{(Object.keys(views) as View[]).map(key =>
           <a key={key} href={'#'+key} aria-current={key===view ? 'page' : undefined} onClick={() => { if (key===view) reset() }}>{views[key]}</a>)}</nav>
         <div className="status" title={feed?.checkedAt ? 'Last complete check against EPO' : 'Startup data, retrieved from EPO'}>

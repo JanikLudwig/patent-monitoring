@@ -58,8 +58,6 @@ The app reads `X-RegisteredQuotaPerWeek-Used` from each response and shows the w
 - **Scoring.** The strongest title or abstract match sets the score. Direct cell-free, phage and tailocin matches score 85 to 95. Adjacent topics such as mRNA manufacturing, GMP automation, personalised therapies and protein design are capped lower, so repeated generic terms cannot outrank a direct match. A watched assignee adds 2 points, and publications more than a year old lose 3. The "why it matters" line describes the matched terms, not the claims.
 - **Startup data.** `data/seed.json` is a two-year OPS backfill of every topic and watched assignee, created with `npm run seed`. It also includes WO2015116531A1 so that publication can be looked up offline. Rebuild it occasionally so that a fresh container needs only a small catch-up check.
 
-The wordmark comes from the [Invitris website](https://www.invitris.com/). This project is independent.
-
 ## Configuration
 
 | Variable | Default | Purpose |

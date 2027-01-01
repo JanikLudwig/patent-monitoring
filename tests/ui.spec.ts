@@ -133,7 +133,7 @@ test('topic and assignee filters, sorting, empty selection, own view and home na
   expect((await pending).postDataJSON()).toEqual({})
   await expect(page.getByRole('status')).toContainText('EPO asked this server to pause. The saved feed is unchanged. Next attempt after')
   await expect(ids(page)).toHaveText(numbers(own.slice(0, 8)))
-  await page.getByRole('link', { name: 'Invitris', exact: true }).click()
+  await page.getByRole('link', { name: 'Patent monitor', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Patent feed' })).toHaveAttribute('aria-current', 'page')
 })
 
