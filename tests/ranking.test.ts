@@ -110,11 +110,11 @@ test('phage uses outside human medicine and utility models stay in the topic but
   assert.ok(plant.score >= 90)
 })
 
-test('Invitris filings on phage-like particles count as phage-derived delivery and are labelled as own filings', () => {
+test('Example company filings on phage-like particles count as phage-derived delivery and are labelled as such', () => {
   const own = classify({ title: 'Multispecific particles', assignee: 'Invitris GmbH', publicationNumber: 'EP4621049A1',
     abstract: 'The present invention relates to a synthetic phage-like particle having specificity for at least two different target cells, compositions comprising such phage-like particles, methods for providing as well as their use in medicine, chemistry, biotechnology, agriculture and/or food industry.' })
   assert.equal(own.topics[0], 'tailocin')
   assert.ok(own.score >= 85, String(own.score))
-  assert.match(own.why, /^Invitris filing\. /)
+  assert.match(own.why, /^Example company filing\. /)
   assert.doesNotMatch(own.why, /outside human medicine/)
 })

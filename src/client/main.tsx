@@ -3,15 +3,15 @@ import { createRoot } from 'react-dom/client'
 import { ArrowDownWideNarrow, ArrowRight, ArrowUpRight, Building2, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Download, Info, Layers, LoaderCircle, Plus, RefreshCw, Search, X } from 'lucide-react'
 import { digest, families, matches, rank, recent } from '../shared/catalog.ts'
 import type { Feed, Job, Patent, RefreshResult, SearchResult, Status, TrackResult } from '../shared/model.ts'
-import { topics, trackedTopic, watches } from '../shared/ranking.ts'
+import { exampleCompany, topics, trackedTopic, watches } from '../shared/ranking.ts'
 import { Helix } from './Helix.tsx'
 import { PatentRow } from './PatentRow.tsx'
 import { Modal, Sources, stamp } from './Modal.tsx'
 import { copy, download } from './exports.ts'
 import './app.css'
 
-const views = { feed: 'Patent feed', own: 'Invitris filings', digest: 'Digest' }
-const titles = { feed: 'Patent monitor', own: 'Invitris filings', digest: 'Patent digest' }
+const views = { feed: 'Patent feed', own: 'Example filings', digest: 'Digest' }
+const titles = { feed: 'Patent monitor', own: 'Example filings', digest: 'Patent digest' }
 type View = keyof typeof views
 const pageSize = 8
 const empty: Patent[] = []
@@ -22,9 +22,10 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 // The browser keeps its own copy of tracked terms, so a server that lost its disk
 // (for example a free hosting tier after a restart) gets them back on the next visit.
-const storageKey = 'invitris-tracked-terms'
+const storageKey = 'patent-monitor-tracked-terms'
+const legacyStorageKey = 'invitris-tracked-terms'
 function storedTerms(): string[] {
-  try { const v = JSON.parse(localStorage.getItem(storageKey) ?? '[]'); return Array.isArray(v) ? v.filter(t => typeof t === 'string') : [] }
+  try { const v = JSON.parse(localStorage.getItem(storageKey) ?? localStorage.getItem(legacyStorageKey) ?? '[]'); return Array.isArray(v) ? v.filter(t => typeof t === 'string') : [] }
   catch { return [] }
 }
 function storeTerms(terms: string[]) {
@@ -180,7 +181,7 @@ function App() {
   const termKey = terms.join('\n')
   const ranked = useMemo(() => base.map(p => rank(p, terms)), [base, termKey])
   // Records that matched a term no longer tracked drop out of the feed; searches show everything.
-  const scope = ranked.filter(p => (search || p.score > 0) && (!own || p.watches.includes('invitris')) && (!isDigest || recent(p,days)))
+  const scope = ranked.filter(p => (search || p.score > 0) && (!own || p.watches.includes(exampleCompany)) && (!isDigest || recent(p,days)))
   const topicOptions = terms.length ? [...topics, trackedTopic] : topics
   const tracked = !!search && terms.some(t => t.toLowerCase() === search.term.toLowerCase())
   const others = [...new Set(scope.filter(p => !p.watches.length).map(p=>p.assignee))].sort()
@@ -338,7 +339,7 @@ function App() {
         <Helix/>
         <div>
           <h1>{titles[view]}<span>.</span></h1>
-          <p>{own ? 'Publications that name Invitris as an assignee.' : isDigest ? 'Patent families published in the selected period.' :
+          <p>{own ? 'Publications that name the example company as an assignee.' : isDigest ? 'Patent families published in the selected period.' :
             topics.length + ' topics · ' + watches.length + ' watched assignees'}</p>
         </div>
       </section>

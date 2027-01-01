@@ -10,6 +10,9 @@ export const topics = [
   { id: 'design', label: 'Protein design', description: 'De novo protein design and screening' },
 ] as const
 
+/** The watched company whose own filings get the Example filings view. */
+export const exampleCompany = 'invitris'
+
 const watchlist = [
   { id: 'invitris', label: 'Invitris', description: 'Invitris GmbH', name: /\binvi\s*tris\b/ },
   { id: 'sutro', label: 'Sutro Biopharma', description: 'Sutro Biopharma, Inc.', name: /\bsutro\s*bio\s*pharma\b|^sutro$/ },
@@ -45,37 +48,37 @@ const signals: Signal[] = [
   {
     topic: 'cell-free', title: 94, abstract: 87,
     pattern: /\b(?:cfps|cell free (?:(?:recombinant|in vitro|therapeutic|synthetic) )?(?:protein|peptide|polypeptide) (?:synth\w+|production|expression|manufactur\w+))\b/,
-    why: 'Cell-free protein production is the core process behind Invitris’s platform.',
+    why: 'Cell-free protein production is the core process this monitor tracks.',
   },
   {
     topic: 'cell-free', title: 92, abstract: 85,
     pattern: /\bcell free (?:gene expression|expression|translation|transcription translation|(?:synthesis|production|manufactur\w+) of (?:\w+ ){0,3}(?:proteins?|polypeptides?|peptides?|antibodies))\b/,
-    why: 'Cell-free expression directly overlaps with how Invitris makes proteins.',
+    why: 'Cell-free expression is a direct route to producing proteins without cells.',
   },
   {
     topic: 'cell-free', title: 91, abstract: 85,
     pattern: near(/\bcell free (?:systems?|extracts?|reactions?|platforms?)\b/, /\b(?:proteins?|translation|expression|antibodies)\b/),
-    why: 'The cell-free platform could overlap with how Invitris produces proteins.',
+    why: 'This cell-free system could be used to produce proteins.',
   },
   {
     topic: 'tailocin', title: 95, abstract: 87,
     pattern: /\b(?:tailocins?|[rf] (?:type )?pyocins?|tail (?:like )?(?:bacteriocins?|particles?))\b/,
-    why: 'Tail-derived particles offer an alternative to whole phages in Invitris’s target market.',
+    why: 'Tail-derived particles offer an alternative to whole phages against the same bacteria.',
   },
   {
     topic: 'tailocin', title: 93, abstract: 86,
     pattern: /\b(?:synthetic |engineered |artificial )?phage like particles?\b/,
-    why: 'Synthetic phage-like particles are a phage-derived delivery format that Invitris also files on.',
+    why: 'Synthetic phage-like particles are a phage-derived delivery format.',
   },
   {
     topic: 'tailocin', title: 92, abstract: 85,
     pattern: /\bcontractile injection (?:systems?|complexes?|machiner\w*)\b/,
-    why: 'Contractile injection systems are relevant to phage-derived delivery at Invitris.',
+    why: 'Contractile injection systems are relevant to phage-derived delivery.',
   },
   {
     topic: 'tailocin', title: 88, abstract: 81,
     pattern: near(/\b(?:type (?:vi|6) secretion|t6ss)\b/, /\beffectors?\b/),
-    why: 'Type VI secretion effectors are related to the phage-derived delivery systems Invitris tracks.',
+    why: 'Type VI secretion effectors are related to phage-derived delivery systems.',
   },
   {
     topic: 'tailocin', title: 89, abstract: 82,
@@ -90,42 +93,42 @@ const signals: Signal[] = [
   {
     topic: 'phage', title: 94, abstract: 86,
     pattern: near(phage, /\b(?:manufactur\w+|production|producing|purif\w+|preparation|formulation\w*)\b/),
-    why: 'This concerns how phages are made or formulated, a manufacturing priority for Invitris.',
+    why: 'This concerns how phages are made or formulated.',
   },
   {
     topic: 'phage', title: 93, abstract: 86,
     pattern: near(phage, /\b(?:therap\w+|treat\w+|antibacterial|antimicrobial|infections?|lytic|cocktails?)\b/),
-    why: 'Therapeutic phages are a focus of Invitris’s antimicrobial programme.',
+    why: 'This concerns phages used to treat bacterial infections.',
   },
   {
     topic: 'phage', title: 87, abstract: 59,
     pattern: phage,
-    why: 'The publication mentions phages, one of the drug classes Invitris works on.',
+    why: 'The publication mentions phages, one of the monitored drug classes.',
   },
   {
     topic: 'personalised', title: 78, abstract: 70,
     pattern: /\bneo ?antigens?\b/,
-    why: 'Neoantigen therapies are a potential use for patient-specific production at Invitris.',
+    why: 'Neoantigen therapies are a potential use for patient-specific protein production.',
   },
   {
     topic: 'personalised', title: 76, abstract: 68,
     pattern: near(/\b(?:(?:personal|individual)i[sz]ed|patient specific|bespoke)\b/, /\b(?:\w*therap\w+|treatments?|vaccines?|medicin\w+|drugs?)\b/),
-    why: 'Patient-specific treatments could use the small batches Invitris aims to produce.',
+    why: 'Patient-specific treatments could use small, single-patient production batches.',
   },
   {
     topic: 'gmp', title: 79, abstract: 70,
     pattern: near(/\b(?:automat\w+|autonomous|robot\w+)\b/, /\b(?:c?gmp|aseptic|good manufacturing practices?|biomanufactur\w+|bioprocess\w+)\b/),
-    why: 'Manufacturing automation overlaps with Invitris’s work on autonomous production units.',
+    why: 'Manufacturing automation is relevant to autonomous production units.',
   },
   {
     topic: 'mrna', title: 71, abstract: 61,
     pattern: near(/\b(?:mrnas?|messenger rna)\b/, /\b(?:manufactur\w+|production|producing|synthes\w+|transcription|purif\w+|capping|preparation)\b/),
-    why: 'mRNA production offers another route to personalised medicines alongside Invitris’s proteins.',
+    why: 'mRNA production offers another route to personalised medicines alongside proteins.',
   },
   {
     topic: 'design', title: 75, abstract: 65,
     pattern: near(/\b(?:proteins?|polypeptides?|peptides?|antibod(?:y|ies))\b/, /\b(?:de novo|design\w*|screening)\b/),
-    why: 'Protein design and screening precede production in Invitris’s development workflow.',
+    why: 'Protein design and screening come before production in development.',
   },
 ]
 
@@ -142,22 +145,22 @@ function scoreSignal(signal: Signal, title: string, abstract: string) {
 
 function relevanceNote(signal: Signal | undefined, title: string) {
   if (signal?.topic === 'cell-free') {
-    if (/predict/.test(title)) return 'Production forecasts could affect which protein designs Invitris prioritises for screening.'
-    if (/energy regeneration/.test(title)) return 'This covers a component of the cell-free production systems Invitris develops.'
-    if (/low cost|yield/.test(title)) return 'Production costs and yield influence the economics of single-patient batches at Invitris.'
-    if (/continuous/.test(title)) return 'Continuous expression is relevant to the throughput of Invitris’s production platform.'
+    if (/predict/.test(title)) return 'Production forecasts could affect which protein designs are prioritised for screening.'
+    if (/energy regeneration/.test(title)) return 'This covers a component of cell-free production systems.'
+    if (/low cost|yield/.test(title)) return 'Production costs and yield influence the economics of single-patient batches.'
+    if (/continuous/.test(title)) return 'Continuous expression is relevant to the throughput of cell-free production.'
   }
   if (signal?.topic === 'phage') {
-    if (/biocontrol/.test(title)) return 'Biocontrol is a separate market that shares phage manufacturing needs with Invitris.'
-    if (/endotoxin/.test(title)) return 'This addresses a quality requirement for therapeutic phages made by Invitris.'
+    if (/biocontrol/.test(title)) return 'Biocontrol is a separate market with the same phage manufacturing needs.'
+    if (/endotoxin/.test(title)) return 'This addresses a quality requirement for therapeutic phages.'
     if (/modified phage/.test(title)) return 'The filing spans both production and therapeutic use of modified phages.'
   }
   if (signal?.topic === 'tailocin' && /adjuvant/.test(title))
-    return 'The filing covers tailocins used alongside therapeutic phages, two areas Invitris tracks.'
+    return 'The filing covers tailocins used alongside therapeutic phages, two monitored areas.'
   return signal?.why
 }
 
-// Phage uses outside human medicine share production know-how but not Invitris's market.
+// Phage uses outside human medicine share production know-how but not the human therapeutics market.
 const nonHuman = /\b(?:livestock|poultry|chickens?|broilers?|ducks?|geese|pigs?|piglets?|swine|porcine|cattle|bovine|calves|sheep|aquaculture|aquatic|fish|shrimps?|prawns?|crabs?|plants?|crops?|agricultur\w*|food ?borne|food safety|food preservation|foods?|feed additives?|feeds?|farms?|veterinary|biocontrol|wastewater|sewage|soil|riemerella|pullorum|avian)\b/
 const human = /\b(?:patients?|humans?|clinical|hospital\w*|nosocomial|medicine|medical|pharmaceutical)\b/
 // Utility models are short-term protection for devices: weaker signals than patent applications.
@@ -182,7 +185,7 @@ export function classify(patent: PatentText, terms: readonly string[] = []) {
   // Only the strongest signal counts. Repeating generic terms cannot outrank a direct hit.
   const best = hits[0]
   const watch = matches[0]
-  const watchOnly = watch?.id === 'invitris' ? 'Invitris is listed as an assignee.'
+  const watchOnly = watch?.id === exampleCompany ? 'The example company is listed as an assignee.'
     : watch ? `${watch.label} is on the watchlist. No direct topic match appears in the title or abstract.`
     : 'No monitored topic or assignee appears in this record.'
   const outsideHumanMedicine = (best?.topic === 'phage' || best?.topic === 'tailocin') &&
@@ -196,9 +199,9 @@ export function classify(patent: PatentText, terms: readonly string[] = []) {
   const topicList = [...new Set<string>(hits.map(hit => hit.topic))]
   return {
     score: termWins ? Math.min(80, term.score + (watch ? 2 : 0)) : topicScore,
-    why: (watch?.id === 'invitris' && (best || term) ? 'Invitris filing. ' : '') +
+    why: (watch?.id === exampleCompany && (best || term) ? 'Example company filing. ' : '') +
       (termWins ? `Matches the tracked term “${term.t}”.`
-        : outsideHumanMedicine ? 'This phage use is outside human medicine, so it shares production methods with Invitris but not its market.'
+        : outsideHumanMedicine ? 'This phage use is outside human medicine, so it shares production methods with therapeutic phages but not their market.'
         : relevanceNote(best, title) ?? watchOnly),
     topics: term ? (termWins ? ['tracked', ...topicList] : [...topicList, 'tracked']) : topicList,
     watches: matches.map(w => w.id),

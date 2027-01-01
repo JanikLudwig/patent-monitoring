@@ -1,4 +1,4 @@
-# Invitris patent monitor
+# Patent monitor
 
 Data comes from [EPO Open Patent Services](https://developers.epo.org/apis/ops-v32) (OPS), the European Patent Office's official API. The app needs a free OPS key and secret. Google Patents is used only for "open the full document" links. Nothing is scraped.
 

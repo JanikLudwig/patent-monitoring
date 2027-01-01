@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import { csv, digest, families, matches, rank, recent } from '../src/shared/catalog.ts'
 import { espacenetLink, googleLink, type Feed, type RankedPatent, type Status } from '../src/shared/model.ts'
-import { topics, watches } from '../src/shared/ranking.ts'
+import { exampleCompany, topics, watches } from '../src/shared/ranking.ts'
 
 // Use the running app and real stored feed. Upstream searches and refreshes are
 // intentionally intercepted so this suite never spends the provider's quota.
@@ -31,7 +31,7 @@ async function inspectCSV(page: Page, view: string, rows: RankedPatent[]) {
   const pending = page.waitForEvent('download')
   await button(page, 'Export CSV').click()
   const download = await pending
-  expect(download.suggestedFilename()).toMatch(new RegExp('^invitris-' + view + '-[0-9-]+[.]csv$'))
+  expect(download.suggestedFilename()).toMatch(new RegExp('^patents-' + view + '-[0-9-]+[.]csv$'))
   const text = await readFile(await download.path(), 'utf8')
   expect(text).toEqual(csv(rows))
   expect(text.split('\r\n')).toHaveLength(rows.length + 1)
@@ -118,8 +118,8 @@ test('topic and assignee filters, sorting, empty selection, own view and home na
   await filter(page, 'Sort by').selectOption('')
   await expect(ids(page)).toHaveText(numbers(families(records, false).slice(0, 8)))
 
-  await page.getByRole('link', { name: 'Invitris filings' }).click()
-  const own = families(records.filter(p => p.watches.includes('invitris')), false)
+  await page.getByRole('link', { name: 'Example filings' }).click()
+  const own = families(records.filter(p => p.watches.includes(exampleCompany)), false)
   expect(own.length).toBeGreaterThan(0)
   await expect(ids(page)).toHaveText(numbers(own.slice(0, 8)))
   await expect(owner).toHaveCount(0)
@@ -239,7 +239,7 @@ test.describe('mobile', () => {
       await expect(page.getByRole('dialog')).toBeVisible()
       await fits()
       await button(page, 'Close').tap()
-      for (const name of ['Invitris filings', 'Digest', 'Patent feed']) {
+      for (const name of ['Example filings', 'Digest', 'Patent feed']) {
         const nav = page.getByRole('link', { name })
         await nav.tap()
         await expect(nav).toHaveAttribute('aria-current', 'page')

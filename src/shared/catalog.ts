@@ -41,7 +41,7 @@ export function matches(p: Patent, query: string) {
 
 export function digest(rows: RankedPatent[], days: number, asOf = new Date()) {
   return [
-    `Invitris patent digest · ${published(asOf.toISOString())}`,
+    `Patent digest · ${published(asOf.toISOString())}`,
     `${rows.length} patent ${rows.length === 1 ? 'family' : 'families'} published in the last ${days} days`,
     ...rows.map((p, i) => [
       `${i + 1}. ${p.title}`,
@@ -56,7 +56,7 @@ export function digest(rows: RankedPatent[], days: number, asOf = new Date()) {
 export function csv(rows: RankedPatent[]) {
   const quote = (s: string | number) => '"' + String(s).replace(/^([\s]*[=+@-])/, "'$1").replaceAll('"','""') + '"'
   const table = [
-    ['Publication number','Publication date','Assignee','Title','Abstract','Relevance','Why it matters for Invitris','Topics','Family ID','URL'],
+    ['Publication number','Publication date','Assignee','Title','Abstract','Relevance','Why it matters','Topics','Family ID','URL'],
     ...rows.map(p => [p.publicationNumber,p.publicationDate,p.assignee,p.title,p.abstract,p.score,p.why,p.topics.join(', '),/^\d+$/.test(p.familyId) ? p.familyId : '',googleLink(p.publicationNumber)]),
   ]
   return '\uFEFF' + table.map(row => row.map(quote).join(',')).join('\r\n')

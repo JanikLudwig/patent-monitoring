@@ -5,7 +5,7 @@ export function download(rows: RankedPatent[], view: string) {
   const blob = new Blob([csv(rows)], { type: 'text/csv;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
-  a.download = `invitris-${view}-${new Date().toISOString().slice(0,10)}.csv`
+  a.download = `patents-${view}-${new Date().toISOString().slice(0,10)}.csv`
   document.body.append(a)
   a.click()
   a.remove()
